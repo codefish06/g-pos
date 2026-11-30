@@ -5,7 +5,6 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import {
-    Command,
     ArrowRight,
     Monitor,
     KeyRound,
@@ -27,9 +26,7 @@ export default function Home({ user, appName = 'G-POS' }) {
                 <div className="container flex h-14 max-w-screen-2xl items-center justify-between px-6 mx-auto">
                     <div className="flex items-center gap-2">
                         <Link href="/" className="flex items-center space-x-2 font-bold tracking-tight">
-                            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
-                                <Command className="h-3.5 w-3.5" />
-                            </div>
+                            <img src="/g-pos-logo.svg" alt="" className="h-7 w-7 rounded-md" />
                             <span className="text-sm font-semibold">{appName}</span>
                         </Link>
                         <Badge variant="outline" className="hidden sm:inline-flex text-[10px] font-mono ml-1 py-0 px-1.5 text-muted-foreground">

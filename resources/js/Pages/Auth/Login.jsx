@@ -8,7 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Separator } from '@/components/ui/separator';
-import { Command, Delete, KeyRound, Lock, UserCheck, AlertCircle, CheckCircle } from 'lucide-react';
+import { Delete, KeyRound, Lock, UserCheck, AlertCircle, CheckCircle } from 'lucide-react';
 
 export default function Login({ cashiers = [] }) {
     const { flash } = usePage().props;
@@ -70,9 +70,7 @@ export default function Login({ cashiers = [] }) {
             {/* Brand Header */}
             <div className="mb-6 flex flex-col items-center text-center space-y-2">
                 <Link href="/" className="inline-flex items-center gap-2">
-                    <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-sm">
-                        <Command className="h-4 w-4" />
-                    </div>
+                    <img src="/g-pos-logo.svg" alt="" className="h-9 w-9 rounded-lg shadow-sm" />
                     <span className="font-semibold text-lg tracking-tight">G-POS</span>
                 </Link>
             </div>

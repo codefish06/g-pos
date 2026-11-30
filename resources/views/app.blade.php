@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=0">
 
     <title inertia>{{ config('app.name', 'G-POS') }}</title>
+    <link rel="icon" type="image/svg+xml" href="{{ asset('g-pos-logo.svg') }}">
 
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.bunny.net">
