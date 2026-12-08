@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\Pos\CheckoutController;
 use App\Http\Controllers\Pos\PosController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
@@ -33,6 +34,7 @@ Route::middleware('auth')->group(function () {
 
     // POS Cashier Terminal
     Route::get('/pos', [PosController::class, 'index'])->name('pos.terminal');
+    Route::post('/pos/checkout', CheckoutController::class)->name('pos.checkout');
 
     // Admin & Manager Back-office
     Route::middleware('admin')->prefix('admin')->name('admin.')->group(function () {

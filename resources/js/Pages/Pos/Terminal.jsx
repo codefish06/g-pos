@@ -1,48 +1,30 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Head, router } from '@inertiajs/react';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Head, router, usePage } from '@inertiajs/react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
-import {
-    Dialog,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-    DialogDescription,
-    DialogFooter,
-} from '@/components/ui/dialog';
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogTrigger,
-} from '@/components/ui/alert-dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
+import { ScrollArea } from '@/components/ui/scroll-area';
 import {
     Search,
-    ShoppingBag,
     Plus,
     Minus,
     Trash2,
-    CreditCard,
-    Banknote,
-    QrCode,
     LogOut,
     LayoutDashboard,
+    Banknote,
+    CreditCard,
+    QrCode,
     CheckCircle2,
-    Receipt,
-    PauseCircle,
+    Clock3,
     Printer,
-    Sparkles,
 } from 'lucide-react';
 
-export default function Terminal({ cashier, terminal, categories = [], products = [] }) {
+export default function Terminal({ cashier, terminal, categories = [], products = [], taxRate = 8.25 }) {
+    const { flash } = usePage().props;
     const [selectedCategory, setSelectedCategory] = useState('All');
     const [searchQuery, setSearchQuery] = useState('');
     const [cart, setCart] = useState([]);
@@ -58,6 +40,8 @@ export default function Terminal({ cashier, terminal, categories = [], products 
     const [cashTendered, setCashTendered] = useState('');
     const [saleSuccess, setSaleSuccess] = useState(false);
     const [completedSale, setCompletedSale] = useState(null);
+    const [isSubmitting, setIsSubmitting] = useState(false);
+    const [checkoutError, setCheckoutError] = useState('');
 
     const searchInputRef = useRef(null);
 
@@ -68,43 +52,62 @@ export default function Terminal({ cashier, terminal, categories = [], products 
             const matchesQuery =
                 searchQuery === '' ||
                 prod.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                prod.sku.includes(searchQuery);
+                String(prod.sku).includes(searchQuery);
             return matchesCat && matchesQuery;
         });
     }, [products, selectedCategory, searchQuery]);
 
-    // Cart calculations
-    const subtotal = useMemo(() => {
-        return cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+    // Cart calculations (cents to avoid float drift)
+    const subtotalCents = useMemo(() => {
+        return cart.reduce((sum, item) => sum + Math.round(Number(item.price) * 100) * item.quantity, 0);
     }, [cart]);
 
-    const discountAmount = useMemo(() => {
-        return subtotal * (discountPercent / 100);
-    }, [subtotal, discountPercent]);
+    const discountCents = useMemo(() => {
+        return Math.round(subtotalCents * (discountPercent / 100));
+    }, [subtotalCents, discountPercent]);
 
-    const taxAmount = useMemo(() => {
-        return (subtotal - discountAmount) * 0.0825; // standard 8.25% tax
-    }, [subtotal, discountAmount]);
+    const taxCents = useMemo(() => {
+        return Math.round((subtotalCents - discountCents) * (Number(taxRate) / 100));
+    }, [subtotalCents, discountCents, taxRate]);
 
-    const total = useMemo(() => {
-        return Math.max(0, subtotal - discountAmount + taxAmount);
-    }, [subtotal, discountAmount, taxAmount]);
+    const totalCents = useMemo(() => {
+        return Math.max(0, subtotalCents - discountCents + taxCents);
+    }, [subtotalCents, discountCents, taxCents]);
 
-    const changeDue = useMemo(() => {
-        const tendered = parseFloat(cashTendered) || 0;
-        return Math.max(0, tendered - total);
-    }, [cashTendered, total]);
+    const subtotal = subtotalCents / 100;
+    const discountAmount = discountCents / 100;
+    const taxAmount = taxCents / 100;
+    const total = totalCents / 100;
+
+    const tenderedCents = useMemo(() => {
+        const value = Number.parseFloat(cashTendered || '0');
+        if (Number.isNaN(value)) {
+            return 0;
+        }
+        return Math.round(value * 100);
+    }, [cashTendered]);
+
+    const changeDueCents = useMemo(() => {
+        return Math.max(0, tenderedCents - totalCents);
+    }, [tenderedCents, totalCents]);
+
+    const changeDue = changeDueCents / 100;
+    const canCompleteSale = paymentMethod !== 'cash' || tenderedCents >= totalCents;
 
     // Cart operations
     const addToCart = (product) => {
-        if (product.stock <= 0) return;
+        if (product.stock <= 0) {
+            return;
+        }
 
         setCart((prev) => {
             const existing = prev.find((item) => item.id === product.id);
             if (existing) {
-                if (existing.quantity >= product.stock) return prev;
+                if (existing.quantity >= product.stock) {
+                    return prev;
+                }
                 return prev.map((item) =>
-                    item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item
+                    item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item,
                 );
             }
             return [...prev, { ...product, quantity: 1 }];
@@ -117,7 +120,9 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                 .map((item) => {
                     if (item.id === productId) {
                         const newQty = item.quantity + delta;
-                        if (newQty > item.stock) return item;
+                        if (newQty > item.stock) {
+                            return item;
+                        }
                         return newQty > 0 ? { ...item, quantity: newQty } : null;
                     }
                     return item;
@@ -134,11 +139,14 @@ export default function Terminal({ cashier, terminal, categories = [], products 
         setCart([]);
         setDiscountPercent(0);
         setCashTendered('');
+        setCheckoutError('');
     };
 
     // Hold / Park Order operations
     const holdCurrentOrder = () => {
-        if (cart.length === 0) return;
+        if (cart.length === 0) {
+            return;
+        }
         const newHeldOrder = {
             id: Date.now(),
             heldAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -167,7 +175,7 @@ export default function Terminal({ cashier, terminal, categories = [], products 
         if (e.key === 'Enter' && searchQuery.trim()) {
             const query = searchQuery.trim().toLowerCase();
             const matched = products.find(
-                (p) => p.sku.toLowerCase() === query || p.name.toLowerCase() === query
+                (p) => String(p.sku).toLowerCase() === query || p.name.toLowerCase() === query,
             );
             if (matched) {
                 e.preventDefault();
@@ -177,7 +185,7 @@ export default function Terminal({ cashier, terminal, categories = [], products 
         }
     };
 
-    // Global keyboard shortcuts (F1/slash for search, F12/Space to charge)
+    // Global keyboard shortcuts (F1/slash for search, F12 to charge)
     useEffect(() => {
         const handleKeyDown = (e) => {
             if (e.key === '/' && document.activeElement !== searchInputRef.current && !paymentOpen) {
@@ -188,27 +196,74 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                 searchInputRef.current?.focus();
             } else if (e.key === 'F12' && cart.length > 0 && !paymentOpen) {
                 e.preventDefault();
-                setCashTendered(total.toFixed(2));
+                setCashTendered((totalCents / 100).toFixed(2));
+                setCheckoutError('');
                 setPaymentOpen(true);
             }
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [cart, total, paymentOpen]);
+    }, [cart, totalCents, paymentOpen]);
+
+    useEffect(() => {
+        if (flash?.sale) {
+            setCompletedSale({
+                receiptNo: flash.sale.receipt_number,
+                total: (flash.sale.total_cents ?? 0) / 100,
+                changeDue: (flash.sale.change_cents ?? 0) / 100,
+                method: flash.sale.payment_method ?? 'cash',
+                itemsCount: flash.sale.items_count ?? 0,
+            });
+            setSaleSuccess(true);
+            setPaymentOpen(true);
+            setCart([]);
+            setDiscountPercent(0);
+            setCashTendered('');
+            setCheckoutError('');
+            setIsSubmitting(false);
+        }
+    }, [flash?.sale]);
 
     const handleLogout = () => {
         router.post('/logout');
     };
 
     const handleCheckoutComplete = () => {
-        setCompletedSale({
-            receiptNo: `REC-${Date.now().toString().slice(-4)}`,
-            total,
-            changeDue,
-            method: paymentMethod,
-            itemsCount: cart.reduce((n, i) => n + i.quantity, 0),
-        });
-        setSaleSuccess(true);
+        if (cart.length === 0 || isSubmitting || !canCompleteSale) {
+            return;
+        }
+
+        setCheckoutError('');
+        setIsSubmitting(true);
+
+        router.post(
+            '/pos/checkout',
+            {
+                items: cart.map((item) => ({
+                    product_id: item.id,
+                    quantity: item.quantity,
+                })),
+                discount_percent: discountPercent,
+                payment_method: paymentMethod,
+                cash_tendered_cents: paymentMethod === 'cash' ? tenderedCents : totalCents,
+                terminal_name: terminal?.name ?? 'Terminal 01',
+            },
+            {
+                preserveScroll: true,
+                onError: (errors) => {
+                    const message =
+                        errors.items ||
+                        errors.cash_tendered_cents ||
+                        errors.payment_method ||
+                        'Unable to complete sale. Please try again.';
+                    setCheckoutError(message);
+                    setIsSubmitting(false);
+                },
+                onFinish: () => {
+                    setIsSubmitting(false);
+                },
+            },
+        );
     };
 
     const handleNewSale = () => {
@@ -216,30 +271,35 @@ export default function Terminal({ cashier, terminal, categories = [], products 
         setPaymentOpen(false);
         setCompletedSale(null);
         clearCart();
+        router.reload({ only: ['products', 'categories', 'flash'] });
         searchInputRef.current?.focus();
     };
 
     return (
-        <div className="flex flex-col h-screen bg-background text-foreground overflow-hidden font-sans">
+        <div className="flex h-screen flex-col overflow-hidden bg-background font-sans text-foreground">
             <Head title="Terminal 01 — POS" />
 
             {/* Top Navigation Bar */}
-            <header className="h-14 border-b border-border bg-card px-6 flex items-center justify-between shrink-0">
+            <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-card px-6">
                 <div className="flex items-center gap-4">
                     <div className="flex items-center gap-2">
                         <img src="/g-pos-logo.svg" alt="" className="h-7 w-7 rounded-md" />
-                        <span className="font-semibold text-sm tracking-tight">G-POS Terminal</span>
-                        <Badge variant="outline" className="text-[10px] font-mono py-0 px-1.5 text-muted-foreground">
+                        <span className="text-sm font-semibold tracking-tight">G-POS Terminal</span>
+                        <Badge variant="outline" className="px-1.5 py-0 font-mono text-[10px] text-muted-foreground">
                             {terminal.register_no}
                         </Badge>
                     </div>
 
                     <Separator orientation="vertical" className="h-4" />
 
-                    <div className="hidden sm:flex items-center gap-3 text-xs text-muted-foreground">
-                        <span>Shift: <strong className="font-medium text-foreground">{terminal.shift_id}</strong></span>
+                    <div className="hidden items-center gap-3 text-xs text-muted-foreground sm:flex">
+                        <span>
+                            Shift: <strong className="font-medium text-foreground">{terminal.shift_id}</strong>
+                        </span>
                         <span>•</span>
-                        <span>Cashier: <strong className="font-medium text-foreground">{cashier?.name}</strong></span>
+                        <span>
+                            Cashier: <strong className="font-medium text-foreground">{cashier?.name}</strong>
+                        </span>
                     </div>
                 </div>
 
@@ -249,7 +309,7 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                             variant="outline"
                             size="sm"
                             onClick={() => router.get('/admin/dashboard')}
-                            className="text-xs h-8 gap-1.5"
+                            className="h-8 gap-1.5 text-xs"
                         >
                             <LayoutDashboard className="h-3.5 w-3.5" />
                             Back-office
@@ -260,7 +320,7 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                         variant="ghost"
                         size="sm"
                         onClick={handleLogout}
-                        className="text-xs h-8 text-muted-foreground hover:text-foreground gap-1.5"
+                        className="h-8 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
                     >
                         <LogOut className="h-3.5 w-3.5" />
                         Lock
@@ -271,9 +331,9 @@ export default function Terminal({ cashier, terminal, categories = [], products 
             {/* Main POS Layout */}
             <div className="flex flex-1 overflow-hidden">
                 {/* Catalog (Left) */}
-                <div className="flex-1 flex flex-col overflow-hidden p-6 space-y-4">
+                <div className="flex flex-1 flex-col space-y-4 overflow-hidden p-6">
                     {/* Search & Category Filter */}
-                    <div className="space-y-3 shrink-0">
+                    <div className="shrink-0 space-y-3">
                         <div className="relative">
                             <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
                             <Input
@@ -283,11 +343,10 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                                 value={searchQuery}
                                 onChange={(e) => setSearchQuery(e.target.value)}
                                 onKeyDown={handleSearchKeyDown}
-                                className="pl-9 h-10 text-sm"
+                                className="h-10 pl-9 text-sm"
                             />
                         </div>
 
-                        {/* Category Buttons with comfortable touch target */}
                         <div className="flex gap-2 overflow-x-auto pb-1">
                             {categories.map((cat) => (
                                 <Button
@@ -295,7 +354,7 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                                     size="sm"
                                     variant={selectedCategory === cat ? 'default' : 'outline'}
                                     onClick={() => setSelectedCategory(cat)}
-                                    className="text-xs h-8 px-3.5 font-normal whitespace-nowrap"
+                                    className="h-8 whitespace-nowrap px-3.5 text-xs font-normal"
                                 >
                                     {cat}
                                 </Button>
@@ -305,46 +364,45 @@ export default function Terminal({ cashier, terminal, categories = [], products 
 
                     {/* Products Grid */}
                     <div className="flex-1 overflow-y-auto pr-1">
-                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                             {filteredProducts.map((prod) => {
                                 const isOutOfStock = prod.stock <= 0;
                                 return (
                                     <Card
                                         key={prod.id}
                                         onClick={() => !isOutOfStock && addToCart(prod)}
-                                        className={`transition-all shadow-none border-border bg-card flex flex-col justify-between ${
+                                        className={`flex flex-col justify-between border-border bg-card shadow-none transition-all ${
                                             isOutOfStock
-                                                ? 'opacity-50 cursor-not-allowed'
+                                                ? 'cursor-not-allowed opacity-50'
                                                 : 'cursor-pointer hover:border-foreground/30 active:scale-[0.99]'
                                         }`}
                                     >
                                         <CardHeader className="p-3.5 pb-2">
-                                            <div className="flex items-start justify-between gap-1 mb-1">
-                                                <Badge variant="outline" className="text-[10px] py-0 px-1 font-mono text-muted-foreground">
+                                            <div className="mb-1 flex items-start justify-between gap-1">
+                                                <Badge
+                                                    variant="outline"
+                                                    className="px-1 py-0 font-mono text-[10px] text-muted-foreground"
+                                                >
                                                     #{prod.sku}
                                                 </Badge>
                                                 {isOutOfStock ? (
-                                                    <Badge variant="destructive" className="text-[10px] py-0 px-1 font-normal">
+                                                    <Badge variant="destructive" className="px-1 py-0 text-[10px] font-normal">
                                                         Out of Stock
                                                     </Badge>
                                                 ) : prod.badge ? (
-                                                    <Badge variant="secondary" className="text-[10px] py-0 px-1 font-normal">
+                                                    <Badge variant="secondary" className="px-1 py-0 text-[10px] font-normal">
                                                         {prod.badge}
                                                     </Badge>
                                                 ) : null}
                                             </div>
-                                            <CardTitle className="text-xs font-medium leading-tight">
-                                                {prod.name}
-                                            </CardTitle>
+                                            <CardTitle className="text-xs font-medium leading-tight">{prod.name}</CardTitle>
                                         </CardHeader>
 
-                                        <CardContent className="p-3.5 pt-0 flex items-center justify-between border-t border-border/50 mt-3 pt-2">
-                                            <span className="text-sm font-semibold font-mono">
-                                                ${parseFloat(prod.price).toFixed(2)}
+                                        <CardContent className="mt-3 flex items-center justify-between border-t border-border/50 p-3.5 pt-2">
+                                            <span className="font-mono text-sm font-semibold">
+                                                ${Number(prod.price).toFixed(2)}
                                             </span>
-                                            <span className="text-[11px] text-muted-foreground">
-                                                {prod.stock} in stock
-                                            </span>
+                                            <span className="text-[11px] text-muted-foreground">{prod.stock} in stock</span>
                                         </CardContent>
                                     </Card>
                                 );
@@ -354,106 +412,81 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                 </div>
 
                 {/* Right Side: Order Ticket */}
-                <div className="w-80 lg:w-96 border-l border-border bg-card flex flex-col shrink-0">
-                    {/* Cart Header with Held Orders counter */}
-                    <div className="p-4 border-b border-border flex items-center justify-between">
+                <div className="flex w-80 shrink-0 flex-col border-l border-border bg-card lg:w-96">
+                    <div className="flex items-center justify-between border-b border-border p-4">
                         <div className="flex items-center gap-2">
-                            <ShoppingBag className="h-4 w-4 text-muted-foreground" />
-                            <h2 className="font-semibold text-sm">Current Ticket</h2>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                            {heldOrders.length > 0 && (
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => setHeldOrdersOpen(true)}
-                                    className="text-xs h-7 px-2 text-primary font-medium gap-1"
-                                >
-                                    <PauseCircle className="h-3.5 w-3.5" />
-                                    Held ({heldOrders.length})
-                                </Button>
-                            )}
-
-                            <Badge variant="secondary" className="text-xs">
+                            <span className="text-sm font-semibold">Current Sale</span>
+                            <Badge variant="secondary" className="px-1.5 py-0 font-mono text-[10px]">
                                 {cart.reduce((n, i) => n + i.quantity, 0)} items
                             </Badge>
                         </div>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setHeldOrdersOpen(true)}
+                            className="h-8 gap-1.5 px-2 text-xs text-muted-foreground"
+                        >
+                            <Clock3 className="h-3.5 w-3.5" />
+                            Held ({heldOrders.length})
+                        </Button>
                     </div>
 
-                    {/* Cart Items List */}
-                    <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-                        {cart.length === 0 ? (
-                            <div className="h-full flex flex-col items-center justify-center text-center p-6 text-muted-foreground">
-                                <Receipt className="h-10 w-10 mb-2 stroke-1 text-muted-foreground/60" />
-                                <p className="text-xs font-medium">Ticket is empty</p>
-                                <p className="text-[11px] text-muted-foreground mt-0.5">
-                                    Click any item or scan a barcode to add
-                                </p>
-                            </div>
-                        ) : (
-                            cart.map((item) => (
-                                <div
-                                    key={item.id}
-                                    className="border border-border rounded-lg p-3 flex flex-col gap-2 bg-background"
-                                >
-                                    <div className="flex items-start justify-between gap-2">
-                                        <div className="flex-1 min-w-0">
-                                            <h4 className="text-xs font-medium truncate">{item.name}</h4>
-                                            <span className="text-[11px] text-muted-foreground font-mono">
-                                                ${parseFloat(item.price).toFixed(2)} each
-                                            </span>
+                    <ScrollArea className="flex-1">
+                        <div className="space-y-3 p-4">
+                            {cart.length === 0 ? (
+                                <div className="py-10 text-center text-xs text-muted-foreground">No items in cart.</div>
+                            ) : (
+                                cart.map((item) => (
+                                    <div key={item.id} className="flex items-start justify-between gap-3">
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate text-xs font-medium">{item.name}</p>
+                                            <p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                                                ${Number(item.price).toFixed(2)} each
+                                            </p>
                                         </div>
-                                        <span className="text-xs font-semibold font-mono">
-                                            ${(item.price * item.quantity).toFixed(2)}
-                                        </span>
-                                    </div>
 
-                                    {/* Touch Ergonomic Stepper (32px targets) */}
-                                    <div className="flex items-center justify-between pt-1">
-                                        <div className="flex items-center gap-1 border border-border rounded-md p-0.5">
+                                        <div className="flex items-center gap-2">
+                                            <div className="flex items-center rounded-md border border-border">
+                                                <Button
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    onClick={() => updateQuantity(item.id, -1)}
+                                                    className="h-8 w-8 rounded-none"
+                                                >
+                                                    <Minus className="h-3.5 w-3.5" />
+                                                </Button>
+                                                <span className="w-8 text-center font-mono text-xs">{item.quantity}</span>
+                                                <Button
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    disabled={item.quantity >= item.stock}
+                                                    onClick={() => updateQuantity(item.id, 1)}
+                                                    className="h-8 w-8 rounded-none"
+                                                >
+                                                    <Plus className="h-3.5 w-3.5" />
+                                                </Button>
+                                            </div>
+
                                             <Button
                                                 variant="ghost"
                                                 size="icon"
-                                                onClick={() => updateQuantity(item.id, -1)}
-                                                className="h-8 w-8 rounded"
+                                                onClick={() => removeFromCart(item.id)}
+                                                className="h-8 w-8 text-muted-foreground hover:text-destructive"
                                             >
-                                                <Minus className="h-3.5 w-3.5" />
-                                            </Button>
-                                            <span className="w-8 text-center text-xs font-mono font-semibold">
-                                                {item.quantity}
-                                            </span>
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                disabled={item.quantity >= item.stock}
-                                                onClick={() => updateQuantity(item.id, 1)}
-                                                className="h-8 w-8 rounded"
-                                            >
-                                                <Plus className="h-3.5 w-3.5" />
+                                                <Trash2 className="h-4 w-4" />
                                             </Button>
                                         </div>
-
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            onClick={() => removeFromCart(item.id)}
-                                            className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                                        >
-                                            <Trash2 className="h-4 w-4" />
-                                        </Button>
                                     </div>
-                                </div>
-                            ))
-                        )}
-                    </div>
+                                ))
+                            )}
+                        </div>
+                    </ScrollArea>
 
-                    {/* Cart Summary & Actions */}
-                    <div className="p-4 border-t border-border bg-card space-y-3">
+                    <div className="space-y-3 border-t border-border bg-card p-4">
                         <div className="space-y-1.5 text-xs text-muted-foreground">
                             <div className="flex justify-between">
                                 <span>Subtotal</span>
-                                <span className="text-foreground font-mono">${subtotal.toFixed(2)}</span>
+                                <span className="font-mono text-foreground">${subtotal.toFixed(2)}</span>
                             </div>
                             {discountAmount > 0 && (
                                 <div className="flex justify-between text-primary">
@@ -462,24 +495,23 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                                 </div>
                             )}
                             <div className="flex justify-between">
-                                <span>Sales Tax (8.25%)</span>
-                                <span className="text-foreground font-mono">${taxAmount.toFixed(2)}</span>
+                                <span>Sales Tax ({Number(taxRate).toFixed(2)}%)</span>
+                                <span className="font-mono text-foreground">${taxAmount.toFixed(2)}</span>
                             </div>
                             <Separator className="my-1" />
-                            <div className="flex justify-between text-sm font-semibold text-foreground pt-0.5">
+                            <div className="flex justify-between pt-0.5 text-sm font-semibold text-foreground">
                                 <span>Total</span>
                                 <span className="font-mono text-base">${total.toFixed(2)}</span>
                             </div>
                         </div>
 
-                        {/* Action buttons (Hold Order, Discount, Protected Void) */}
                         <div className="grid grid-cols-3 gap-1.5">
                             <Button
                                 variant="outline"
                                 size="sm"
                                 disabled={cart.length === 0}
                                 onClick={holdCurrentOrder}
-                                className="text-xs h-8 px-2"
+                                className="h-8 px-2 text-xs"
                             >
                                 Hold
                             </Button>
@@ -489,19 +521,18 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                                 size="sm"
                                 disabled={cart.length === 0}
                                 onClick={() => setDiscountPercent((prev) => (prev === 10 ? 0 : 10))}
-                                className={`text-xs h-8 px-2 ${discountPercent > 0 ? 'border-primary text-primary' : ''}`}
+                                className={`h-8 px-2 text-xs ${discountPercent > 0 ? 'border-primary text-primary' : ''}`}
                             >
                                 {discountPercent > 0 ? 'No Disc.' : '10% Disc.'}
                             </Button>
 
-                            {/* Safe Void Confirmation Dialog */}
                             <AlertDialog>
                                 <AlertDialogTrigger asChild>
                                     <Button
                                         variant="outline"
                                         size="sm"
                                         disabled={cart.length === 0}
-                                        className="text-xs h-8 px-2 text-muted-foreground hover:text-destructive"
+                                        className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
                                     >
                                         Void
                                     </Button>
@@ -515,7 +546,10 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                                     </AlertDialogHeader>
                                     <AlertDialogFooter>
                                         <AlertDialogCancel>Keep Order</AlertDialogCancel>
-                                        <AlertDialogAction onClick={clearCart} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                                        <AlertDialogAction
+                                            onClick={clearCart}
+                                            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                                        >
                                             Void Order
                                         </AlertDialogAction>
                                     </AlertDialogFooter>
@@ -523,16 +557,16 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                             </AlertDialog>
                         </div>
 
-                        {/* Pay Button */}
                         <Button
                             size="default"
                             variant="default"
                             disabled={cart.length === 0}
                             onClick={() => {
-                                setCashTendered(total.toFixed(2));
+                                setCashTendered((totalCents / 100).toFixed(2));
+                                setCheckoutError('');
                                 setPaymentOpen(true);
                             }}
-                            className="w-full h-11 font-semibold text-sm"
+                            className="h-11 w-full text-sm font-semibold"
                         >
                             Charge ${total.toFixed(2)} [F12]
                         </Button>
@@ -548,29 +582,37 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                         <DialogDescription>Parked tickets awaiting customer return</DialogDescription>
                     </DialogHeader>
 
-                    <div className="space-y-2 py-2 max-h-72 overflow-y-auto">
+                    <div className="max-h-72 space-y-2 overflow-y-auto py-2">
                         {heldOrders.length === 0 ? (
-                            <p className="text-xs text-muted-foreground text-center py-4">No held tickets currently.</p>
+                            <p className="py-4 text-center text-xs text-muted-foreground">No held tickets currently.</p>
                         ) : (
                             heldOrders.map((order) => (
-                                <div key={order.id} className="border border-border rounded-lg p-3 flex items-center justify-between bg-background">
+                                <div
+                                    key={order.id}
+                                    className="flex items-center justify-between rounded-lg border border-border bg-background p-3"
+                                >
                                     <div>
                                         <div className="flex items-center gap-2">
                                             <span className="text-xs font-semibold">Held at {order.heldAt}</span>
-                                            <Badge variant="secondary" className="text-[10px] py-0 px-1">
+                                            <Badge variant="secondary" className="px-1 py-0 text-[10px]">
                                                 {order.cart.reduce((n, i) => n + i.quantity, 0)} items
                                             </Badge>
                                         </div>
-                                        <span className="text-xs font-mono font-medium text-muted-foreground">
-                                            Total: ${order.total.toFixed(2)}
+                                        <span className="font-mono text-xs font-medium text-muted-foreground">
+                                            Total: ${Number(order.total).toFixed(2)}
                                         </span>
                                     </div>
 
                                     <div className="flex items-center gap-1.5">
-                                        <Button size="sm" variant="outline" onClick={() => recallHeldOrder(order)} className="text-xs h-7">
+                                        <Button size="sm" variant="outline" onClick={() => recallHeldOrder(order)} className="h-7 text-xs">
                                             Recall
                                         </Button>
-                                        <Button size="sm" variant="ghost" onClick={() => discardHeldOrder(order.id)} className="text-xs h-7 text-muted-foreground hover:text-destructive">
+                                        <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={() => discardHeldOrder(order.id)}
+                                            className="h-7 text-xs text-muted-foreground hover:text-destructive"
+                                        >
                                             Discard
                                         </Button>
                                     </div>
@@ -582,7 +624,7 @@ export default function Terminal({ cashier, terminal, categories = [], products 
             </Dialog>
 
             {/* Payment & Tender Dialog */}
-            <Dialog open={paymentOpen} onOpenChange={(open) => !saleSuccess && setPaymentOpen(open)}>
+            <Dialog open={paymentOpen} onOpenChange={(open) => !saleSuccess && !isSubmitting && setPaymentOpen(open)}>
                 <DialogContent className="sm:max-w-md">
                     <DialogHeader>
                         <DialogTitle>{saleSuccess ? 'Receipt & Confirmation' : 'Payment & Tender'}</DialogTitle>
@@ -592,49 +634,55 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                     </DialogHeader>
 
                     {saleSuccess && completedSale ? (
-                        <div className="py-4 space-y-4 text-center">
+                        <div className="space-y-4 py-4 text-center">
                             <div className="flex flex-col items-center justify-center space-y-2">
                                 <CheckCircle2 className="h-12 w-12 text-primary" />
                                 <h3 className="text-lg font-semibold">Payment Completed</h3>
-                                <p className="text-xs text-muted-foreground font-mono">{completedSale.receiptNo}</p>
+                                <p className="font-mono text-xs text-muted-foreground">{completedSale.receiptNo}</p>
                             </div>
 
-                            <div className="p-3 border border-border rounded-lg bg-muted/40 space-y-2 text-left text-xs">
+                            <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-3 text-left text-xs">
+                                <div className="flex justify-between">
+                                    <span className="text-muted-foreground">Items:</span>
+                                    <span className="font-mono">{completedSale.itemsCount}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                    <span className="text-muted-foreground">Method:</span>
+                                    <span className="font-mono capitalize">{completedSale.method}</span>
+                                </div>
                                 <div className="flex justify-between">
                                     <span className="text-muted-foreground">Total Paid:</span>
-                                    <span className="font-semibold font-mono">${completedSale.total.toFixed(2)}</span>
+                                    <span className="font-mono font-semibold">${completedSale.total.toFixed(2)}</span>
                                 </div>
-                                <div className="flex justify-between text-base font-bold text-foreground pt-1 border-t border-border/50">
+                                <div className="flex justify-between border-t border-border/50 pt-1 text-base font-bold text-foreground">
                                     <span>Change Due:</span>
                                     <span className="font-mono text-primary">${completedSale.changeDue.toFixed(2)}</span>
                                 </div>
                             </div>
 
                             <div className="flex gap-2 pt-2">
-                                <Button variant="outline" className="flex-1 h-9 text-xs gap-1.5">
+                                <Button variant="outline" className="h-9 flex-1 gap-1.5 text-xs" onClick={() => window.print()}>
                                     <Printer className="h-3.5 w-3.5" />
                                     Print Receipt
                                 </Button>
-                                <Button variant="default" onClick={handleNewSale} className="flex-1 h-9 text-xs">
+                                <Button variant="default" onClick={handleNewSale} className="h-9 flex-1 text-xs">
                                     Start Next Sale
                                 </Button>
                             </div>
                         </div>
                     ) : (
                         <div className="space-y-4 py-2">
-                            {/* Amount Due Banner */}
-                            <div className="p-3 rounded-lg border border-border bg-muted/40 text-center">
-                                <span className="text-xs text-muted-foreground uppercase tracking-wider block">Total Amount</span>
-                                <span className="text-2xl font-bold font-mono">${total.toFixed(2)}</span>
+                            <div className="rounded-lg border border-border bg-muted/40 p-3 text-center">
+                                <span className="block text-xs uppercase tracking-wider text-muted-foreground">Total Amount</span>
+                                <span className="font-mono text-2xl font-bold">${total.toFixed(2)}</span>
                             </div>
 
-                            {/* Tender Method Selector */}
                             <div className="grid grid-cols-3 gap-2">
                                 <Button
                                     type="button"
                                     variant={paymentMethod === 'cash' ? 'default' : 'outline'}
                                     onClick={() => setPaymentMethod('cash')}
-                                    className="flex flex-col h-14 gap-1"
+                                    className="flex h-14 flex-col gap-1"
                                 >
                                     <Banknote className="h-4 w-4" />
                                     <span className="text-xs">Cash</span>
@@ -644,7 +692,7 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                                     type="button"
                                     variant={paymentMethod === 'card' ? 'default' : 'outline'}
                                     onClick={() => setPaymentMethod('card')}
-                                    className="flex flex-col h-14 gap-1"
+                                    className="flex h-14 flex-col gap-1"
                                 >
                                     <CreditCard className="h-4 w-4" />
                                     <span className="text-xs">Card</span>
@@ -654,14 +702,13 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                                     type="button"
                                     variant={paymentMethod === 'qr' ? 'default' : 'outline'}
                                     onClick={() => setPaymentMethod('qr')}
-                                    className="flex flex-col h-14 gap-1"
+                                    className="flex h-14 flex-col gap-1"
                                 >
                                     <QrCode className="h-4 w-4" />
                                     <span className="text-xs">QR Code</span>
                                 </Button>
                             </div>
 
-                            {/* Cash Input */}
                             {paymentMethod === 'cash' && (
                                 <div className="space-y-3 pt-1">
                                     <div className="flex items-center justify-between gap-3">
@@ -671,21 +718,21 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                                             <Input
                                                 type="number"
                                                 step="0.01"
+                                                min="0"
                                                 value={cashTendered}
                                                 onChange={(e) => setCashTendered(e.target.value)}
-                                                className="pl-6 h-8 text-right font-mono text-xs"
+                                                className="h-8 pl-6 text-right font-mono text-xs"
                                             />
                                         </div>
                                     </div>
 
-                                    {/* Quick bills with Exact Cash option */}
                                     <div className="flex gap-1.5">
                                         <Button
                                             type="button"
                                             variant="outline"
                                             size="sm"
-                                            onClick={() => setCashTendered(total.toFixed(2))}
-                                            className="flex-1 h-7 text-xs font-normal"
+                                            onClick={() => setCashTendered((totalCents / 100).toFixed(2))}
+                                            className="h-7 flex-1 text-xs font-normal"
                                         >
                                             Exact
                                         </Button>
@@ -696,43 +743,53 @@ export default function Terminal({ cashier, terminal, categories = [], products 
                                                 variant="outline"
                                                 size="sm"
                                                 onClick={() => setCashTendered(bill.toString())}
-                                                className="flex-1 h-7 text-xs font-normal"
+                                                className="h-7 flex-1 text-xs font-normal"
                                             >
                                                 ${bill}
                                             </Button>
                                         ))}
                                     </div>
 
-                                    <div className="p-2.5 rounded-md border border-border bg-muted/30 flex justify-between items-center text-xs">
+                                    <div className="flex items-center justify-between rounded-md border border-border bg-muted/30 p-2.5 text-xs">
                                         <span className="text-muted-foreground">Change Due:</span>
-                                        <span className="font-semibold font-mono text-sm">${changeDue.toFixed(2)}</span>
+                                        <span className="font-mono text-sm font-semibold">${changeDue.toFixed(2)}</span>
                                     </div>
                                 </div>
                             )}
 
                             {paymentMethod === 'card' && (
-                                <div className="p-4 border border-border rounded-lg text-center text-muted-foreground text-xs">
-                                    <CreditCard className="h-6 w-6 mx-auto mb-2 text-muted-foreground/60" />
-                                    Insert or tap payment card on register PIN pad.
+                                <div className="rounded-lg border border-border p-4 text-center text-xs text-muted-foreground">
+                                    <CreditCard className="mx-auto mb-2 h-6 w-6 text-muted-foreground/60" />
+                                    Confirm card payment on the terminal.
                                 </div>
                             )}
 
                             {paymentMethod === 'qr' && (
-                                <div className="p-4 border border-border rounded-lg text-center text-muted-foreground text-xs">
-                                    <QrCode className="h-6 w-6 mx-auto mb-2 text-muted-foreground/60" />
-                                    Customer QR code active on counter display.
+                                <div className="rounded-lg border border-border p-4 text-center text-xs text-muted-foreground">
+                                    <QrCode className="mx-auto mb-2 h-6 w-6 text-muted-foreground/60" />
+                                    Confirm QR payment was received.
                                 </div>
+                            )}
+
+                            {checkoutError && <p className="text-xs font-medium text-destructive">{checkoutError}</p>}
+                            {!canCompleteSale && paymentMethod === 'cash' && (
+                                <p className="text-xs text-muted-foreground">Cash tendered must cover the total amount.</p>
                             )}
                         </div>
                     )}
 
                     {!saleSuccess && (
                         <DialogFooter className="gap-2 sm:gap-0">
-                            <Button variant="outline" size="sm" onClick={() => setPaymentOpen(false)}>
+                            <Button variant="outline" size="sm" onClick={() => setPaymentOpen(false)} disabled={isSubmitting}>
                                 Cancel
                             </Button>
-                            <Button size="sm" variant="default" onClick={handleCheckoutComplete}>
-                                Complete Sale
+                            <Button
+                                size="sm"
+                                variant="default"
+                                onClick={handleCheckoutComplete}
+                                disabled={isSubmitting || cart.length === 0 || !canCompleteSale}
+                            >
+                                {isSubmitting ? 'Processing...' : 'Complete Sale'}
                             </Button>
                         </DialogFooter>
                     )}

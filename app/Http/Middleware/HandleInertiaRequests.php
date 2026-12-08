@@ -49,6 +49,7 @@ class HandleInertiaRequests extends Middleware
                 'status' => session('status'),
                 'warning' => session('warning'),
                 'error' => session('error'),
+                'sale' => session('sale'),
             ],
         ];
     }
